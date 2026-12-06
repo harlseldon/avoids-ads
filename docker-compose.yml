@@ -125,6 +125,7 @@ services:
         192.168.100.9 google-home
         192.168.100.45 halicarnasus
         192.168.100.90 seldon-android
+        192.168.100.91 iphone
         192.168.100.133 mac
         192.168.100.136 movil-136
         192.168.100.156 dell
