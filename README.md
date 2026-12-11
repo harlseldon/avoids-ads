@@ -479,6 +479,28 @@ DHCP a `dnsmasq`, porque entonces la tabla de clientes del ONT se queda vacía y
 el conditional forwarding deja de tener sentido — se quita `revServers` y se
 acabó el ruido.
 
+## Tailscale: la tailnet depende de este equipo (2026-12-11)
+
+Toda la tailnet usa `100.90.4.57` como **único** DNS (sin respaldo, a propósito: un segundo
+nameserver dejaría que los equipos se saltaran Pi-hole). Si este equipo sale de la tailnet,
+cualquier dispositivo con Tailscale encendido se queda sin DNS → "sin internet".
+
+- **2026-12-10 23:02 caducó la clave del nodo** (login del 13 de junio + 180 días). El
+  servidor quedó en `NeedsLogin` y la tailnet sin DNS hasta el re-login. Hay que tener
+  **Disable key expiry** activado en admin › Machines › omarchy.
+- **Pi-hole tiene que poder arrancar sin Tailscale.** El 53 está publicado en `100.90.4.57`;
+  si esa IP no existe al arrancar, Docker falla con `cannot assign requested address` y
+  Pi-hole no arranca para *nadie* (ni la LAN). Lo evita `90-nonlocal-bind.conf`
+  (`net.ipv4.ip_nonlocal_bind=1`):
+  `sudo cp 90-nonlocal-bind.conf /etc/sysctl.d/ && sudo sysctl --system`
+- **Consultas enmascaradas como `172.30.0.1`.** Cuando tailscaled reaplica su firewall
+  después de Docker, su cadena `ts-forward` queda primera en `FORWARD`, marca lo que entra
+  por `tailscale0` y `ts-postrouting` lo enmascara: el DNS funciona pero el panel ve todo
+  como `172.30.0.1`. Se arregla con `sudo tailscale set --snat-subnet-routes=false`
+  (este equipo no anuncia rutas, así que el SNAT no sirve para nada aquí).
+
+`check.sh` vigila las tres cosas en su bloque **Tailscale**.
+
 ## Ideas para más adelante
 
 - **Estadísticas por cliente.** En bridge, los clientes de la misma /24 sí

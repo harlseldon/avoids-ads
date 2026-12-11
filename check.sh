@@ -29,6 +29,35 @@ echo "Resolución"
 docker exec pihole dig +dnssec +timeout=6 @127.0.0.1 cloudflare.com A 2>/dev/null | grep -q 'flags:.* ad' \
   && ok "DNSSEC validando (DoT esquiva el secuestro del ISP)" || bad "DNSSEC sin flag ad — revisar avoids-doh"
 
+echo "Tailscale"
+# Toda la tailnet usa 100.90.4.57 como único DNS: si este equipo se cae de la
+# tailnet, los dispositivos con Tailscale encendido se quedan sin internet.
+ts=$(tailscale status --json 2>/dev/null)
+st=$(jq -r '.BackendState // empty' <<<"$ts" 2>/dev/null)
+[ "$st" = Running ] && ok "este equipo está en la tailnet" \
+  || bad "Tailscale en estado '${st:-sin respuesta}' — la tailnet se queda sin DNS (sudo tailscale up)"
+ip -4 -o addr show tailscale0 2>/dev/null | grep -q '100\.90\.4\.57/' \
+  && ok "tailscale0 tiene 100.90.4.57" || bad "tailscale0 sin 100.90.4.57 — Pi-hole inalcanzable por Tailscale"
+exp=$(jq -r '.Self.KeyExpiry // empty' <<<"$ts" 2>/dev/null)
+if [ -z "$exp" ]; then ok "la clave no caduca"
+else
+  d=$(( ($(date -d "$exp" +%s) - $(date +%s)) / 86400 ))
+  msg="la clave caduca el ${exp%%T*} (en $d días) — desactívala: admin › Machines › omarchy › Disable key expiry"
+  [ "$d" -lt 14 ] && bad "$msg" || warn "$msg"
+fi
+[ "$(cat /proc/sys/net/ipv4/ip_nonlocal_bind)" = 1 ] && ok "Pi-hole puede arrancar aunque Tailscale esté caído" \
+  || warn "ip_nonlocal_bind=0 — si Tailscale no está arriba, Pi-hole no arranca (instalar 90-nonlocal-bind.conf)"
+v=$(tailscale version 2>/dev/null | head -1); dv=$(jq -r '.Version // empty' <<<"$ts" | cut -d- -f1)
+[ -z "$dv" ] || [ "$v" = "$dv" ] || warn "tailscaled corre $dv pero está instalado $v (sudo systemctl restart tailscaled)"
+n=$(sql "select count(*) from queries where client like '100.%' and client!='100.90.4.57' and timestamp > strftime('%s','now','-1 hour');")
+# Si tailscaled reordena el firewall por delante de Docker, su regla
+# ts-postrouting enmascara las consultas de la tailnet: llegan como el gateway
+# del bridge (172.30.0.1) y el panel pierde qué equipo es cada uno.
+m=$(sql "select count(*) from queries where client='172.30.0.1' and timestamp > strftime('%s','now','-1 hour');")
+[ "${n:-0}" -gt 0 ] && ok "dispositivos de la tailnet consultando ($n en la última hora)"
+[ "${m:-0}" -gt 0 ] && warn "$m consultas de la tailnet llegan enmascaradas como 172.30.0.1 (sin nombre de equipo) — sudo tailscale set --snat-subnet-routes=false"
+[ "${n:-0}" -gt 0 ] || [ "${m:-0}" -gt 0 ] || warn "ningún dispositivo de la tailnet ha consultado en la última hora"
+
 echo "Reparto en la casa"
 off=$(docker run --rm --net=host --cap-add=NET_ADMIN --cap-add=NET_RAW alpine sh -c \
   'apk add -q nmap nmap-scripts >/dev/null 2>&1; timeout 40 nmap --script broadcast-dhcp-discover -e enp3s0 2>&1' \
